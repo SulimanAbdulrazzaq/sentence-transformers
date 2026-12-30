@@ -1,0 +1,50 @@
+name: s11-verify
+
+on: push
+
+permissions:
+  contents: read
+
+env:
+  TRANSFORMERS_IS_CI: 1
+  HF_HUB_DISABLE_PROGRESS_BARS: 1
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+
+      - name: Show the commits under test
+        run: git log -3 --format='%H %T %s'
+
+      - name: Setup Python environment
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install dependencies (CPU torch wheel, then the upstream test environment)
+        run: |
+          uv pip install --system torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --system '.[train]' --group test
+          uv pip install --system model2vec
+          uv pip list --system | grep -iE '^(torch|torchvision|torchaudio|transformers|sentence-transformers|huggingface-hub|accelerate) '
+
+      - name: Lint and format check of the touched files
+        run: |
+          uvx ruff@0.15.6 check --no-fix sentence_transformers/sentence_transformer/model.py tests/sentence_transformer/test_compute_embeddings.py
+          uvx ruff@0.15.6 format --check sentence_transformers/sentence_transformer/model.py tests/sentence_transformer/test_compute_embeddings.py
+
+      - name: New and surrounding encode tests
+        run: python -m pytest -v -p no:cacheprovider tests/sentence_transformer/test_compute_embeddings.py
+
+      - name: Full test suite (as upstream tests.yml runs it)
+        if: always()
+        run: python -m pytest --durations 20 -v -p no:cacheprovider tests/
